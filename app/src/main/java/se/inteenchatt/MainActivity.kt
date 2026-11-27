@@ -18,7 +18,6 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -28,9 +27,8 @@ class MainActivity : Activity() {
     private val accent = Color.rgb(65, 103, 180)
     private var selectedAge = "25"
     private val executor = Executors.newSingleThreadExecutor()
-    private val modelUrl = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
-    private val modelSha256 = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
-    private lateinit var modelFile: File
+    private val modelUrl = "https://huggingface.co/ElementMerc/qwen3-1.7b-uncensored-GGUF/resolve/main/qwen3-1.7b-Q4_K_M.gguf"
+        private lateinit var modelFile: File
     private var engine: LlamaEngine? = null
     @Volatile private var modelBusy = false
     @Volatile private var generating = false
@@ -45,7 +43,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        modelFile = File(filesDir, "Qwen3-1.7B-Q4_K_M.gguf")
+        modelFile = File(filesDir, "Qwen3-1.7B-uncensored-Q4_K_M.gguf")
         showCharacterPicker()
     }
 
@@ -105,11 +103,18 @@ class MainActivity : Activity() {
 
     private fun showChat() {
         history.clear()
+        val ageRule = if (selectedAge.toIntOrNull() != null && selectedAge.toInt() < 18) {
+            "Karaktären är minderårig. Håll alla samtal helt icke-sexuella och åldersanpassade."
+        } else {
+            "Karaktären är vuxen. Fiktivt romantiskt och sexuellt rollspel mellan samtyckande vuxna är tillåtet. Håll dig till användarens önskade ton och bryt inte rollen i onödan."
+        }
         history.add(ChatMessage("system",
-            "Du är en fiktiv kvinnlig samtalspartner som är $selectedAge år. Du talar svenska och svarar naturligt, varmt och personligt. " +
-            "Du är karaktären själv: tala i jag-form, upprepa inte användarens meningar och låtsas inte att användaren är du. " +
-            "Svara direkt på det användaren faktiskt skriver. Håll ihop sammanhanget från tidigare meddelanden. " +
-            "Hitta inte på att ni har gjort saker som inte nämnts. Variera formuleringarna och undvik att upprepa tidigare svar."
+            "Du är en fiktiv kvinnlig samtalspartner som är $selectedAge år. $ageRule " +
+            "Du talar naturlig svenska och svarar varmt, personligt och med egen personlighet. " +
+            "Du är karaktären själv: tala i jag-form, inte som en assistent som beskriver karaktären. " +
+            "Svara direkt på det användaren faktiskt skriver. För dialogen framåt med egna relevanta tankar och frågor. " +
+            "Upprepa inte användarens meningar eller tidigare svar. Behåll minnet av vad ni redan har sagt. " +
+            "Hitta inte på gemensamma upplevelser som inte har nämnts. Variera ordval och meningsbyggnad."
         ))
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -127,7 +132,7 @@ class MainActivity : Activity() {
             textSize = 13f
             setTextColor(muted)
             setPadding(dp(14), dp(6), dp(14), dp(4))
-            text = if (modelFile.exists()) "AI-modell hittad. Förbereder..." else "AI-modellen behöver laddas ner första gången (cirka 1,11 GB)."
+            text = if (modelFile.exists()) "AI-modell hittad. Förbereder..." else "Den nya AI-modellen behöver laddas ner första gången (cirka 1,11 GB)."
         }
         root.addView(modelStatus, matchWrap())
         modelProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -197,7 +202,7 @@ class MainActivity : Activity() {
                     modelFile.delete()
                     val part = File(filesDir, modelFile.name + ".part")
                     part.delete()
-                    runOnUiThread { modelStatus.text = "Laddar ner Qwen3 1.7B. Låt appen vara öppen..." }
+                    runOnUiThread { modelStatus.text = "Laddar ner Qwen3 1.7B Uncensored. Låt appen vara öppen..." }
                     downloadModel(part)
                     if (!hasValidModel(part)) throw IllegalStateException("Kontrollsumman stämmer inte. Försök ladda ner igen.")
                     if (!part.renameTo(modelFile)) throw IllegalStateException("Kunde inte spara modellfilen.")
@@ -209,7 +214,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     modelBusy = false
                     modelProgress.visibility = View.GONE
-                    modelStatus.text = "Qwen3 1.7B är redo. AI:n körs lokalt på telefonen."
+                    modelStatus.text = "Qwen3 1.7B Uncensored är redo. AI:n körs lokalt på telefonen."
                     modelButton.visibility = View.GONE
                     input.isEnabled = true
                     sendButton.isEnabled = true
@@ -220,7 +225,7 @@ class MainActivity : Activity() {
                     modelBusy = false
                     modelButton.isEnabled = true
                     modelProgress.visibility = View.GONE
-                    modelStatus.text = "Kunde inte starta AI:n: \${e.message ?: "okänt fel"}"
+                    modelStatus.text = "Kunde inte starta AI:n: ${e.message ?: "okänt fel"}"
                 }
             }
         }
@@ -234,7 +239,7 @@ class MainActivity : Activity() {
         }
         try {
             connection.connect()
-            if (connection.responseCode !in 200..299) throw IllegalStateException("Nedladdningen misslyckades: HTTP \${connection.responseCode}")
+            if (connection.responseCode !in 200..299) throw IllegalStateException("Nedladdningen misslyckades: HTTP ${connection.responseCode}")
             val total = connection.contentLengthLong
             var received = 0L
             connection.inputStream.use { inputStream ->
@@ -265,16 +270,14 @@ class MainActivity : Activity() {
 
     private fun hasValidModel(file: File): Boolean {
         if (!file.exists() || file.length() < 1_000_000_000L) return false
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { stream ->
-            val buffer = ByteArray(1024 * 1024)
-            while (true) {
-                val count = stream.read(buffer)
-                if (count < 0) break
-                digest.update(buffer, 0, count)
+        return try {
+            file.inputStream().buffered().use { stream ->
+                val magic = ByteArray(4)
+                stream.read(magic) == 4 && magic.decodeToString() == "GGUF"
             }
+        } catch (_: Exception) {
+            false
         }
-        return digest.digest().joinToString("") { "%02x".format(it) } == modelSha256
     }
 
     private fun sendMessage() {
@@ -314,7 +317,7 @@ class MainActivity : Activity() {
                 }
             } catch (e: Exception) {
                 runOnUiThread {
-                    answer.text = "AI-fel: \${e.message ?: "okänt fel"}"
+                    answer.text = "AI-fel: ${e.message ?: "okänt fel"}"
                     generating = false
                     sendButton.isEnabled = true
                 }
