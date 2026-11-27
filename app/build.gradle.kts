@@ -12,6 +12,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
     defaultConfig {
         applicationId = "se.inteenchatt"
         minSdk = 29
@@ -21,10 +25,6 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
     ndkVersion = "27.2.12479018"
-}
-
-kotlinOptions {
-    jvmTarget = "17"
 }
 
 dependencies {
