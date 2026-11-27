@@ -8,6 +8,17 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
+import com.tensai.llamakt.ChatMessage
+import com.tensai.llamakt.LlamaEngine
+import com.tensai.llamakt.SamplingParams
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.collect
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private val ink = Color.rgb(32, 36, 42)
@@ -15,11 +26,25 @@ class MainActivity : Activity() {
     private val surface = Color.rgb(246, 247, 249)
     private val accent = Color.rgb(65, 103, 180)
     private var selectedAge = "25"
+    private val executor = Executors.newSingleThreadExecutor()
+    private val modelUrl = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
+    private val modelSha256 = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897"
+    private lateinit var modelFile: File
+    private var engine: LlamaEngine? = null
+    @Volatile private var modelBusy = false
+    @Volatile private var generating = false
     private lateinit var messages: LinearLayout
     private lateinit var scroll: ScrollView
+    private lateinit var modelStatus: TextView
+    private lateinit var modelProgress: ProgressBar
+    private lateinit var modelButton: Button
+    private lateinit var input: EditText
+    private lateinit var sendButton: Button
+    private val history = mutableListOf<ChatMessage>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        modelFile = File(filesDir, "Qwen3-1.7B-Q4_K_M.gguf")
         showCharacterPicker()
     }
 
@@ -78,6 +103,13 @@ class MainActivity : Activity() {
     }
 
     private fun showChat() {
+        history.clear()
+        history.add(ChatMessage("system",
+            "Du är en fiktiv kvinnlig samtalspartner som är $selectedAge år. Du talar svenska och svarar naturligt, varmt och personligt. " +
+            "Du är karaktären själv: tala i jag-form, upprepa inte användarens meningar och låtsas inte att användaren är du. " +
+            "Svara direkt på det användaren faktiskt skriver. Håll ihop sammanhanget från tidigare meddelanden. " +
+            "Hitta inte på att ni har gjort saker som inte nämnts. Variera formuleringarna och undvik att upprepa tidigare svar."
+        ))
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.WHITE)
@@ -90,43 +122,52 @@ class MainActivity : Activity() {
             setOnClickListener { showCharacterPicker() }
         }, matchWrap())
 
+        modelStatus = TextView(this).apply {
+            textSize = 13f
+            setTextColor(muted)
+            setPadding(dp(14), dp(6), dp(14), dp(4))
+            text = if (modelFile.exists()) "AI-modell hittad. Förbereder..." else "AI-modellen behöver laddas ner första gången (cirka 1,11 GB)."
+        }
+        root.addView(modelStatus, matchWrap())
+        modelProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+            visibility = View.GONE
+        }
+        root.addView(modelProgress, matchWrap())
+        modelButton = Button(this).apply {
+            text = if (modelFile.exists()) "Ladda AI-modellen" else "Ladda ner AI-modellen (1,11 GB)"
+            setOnClickListener { prepareModel() }
+        }
+        root.addView(modelButton, matchWrap())
+
         scroll = ScrollView(this)
         messages = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(12), dp(14), dp(12))
         }
         scroll.addView(messages)
-        root.addView(scroll, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
+        root.addView(scroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val composer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
-        val input = EditText(this).apply {
+        input = EditText(this).apply {
             hint = "Skriv ett meddelande..."
             textSize = 16f
             maxLines = 4
+            isEnabled = false
         }
         composer.addView(input, LinearLayout.LayoutParams(0, dp(52), 1f))
-        composer.addView(Button(this).apply {
+        sendButton = Button(this).apply {
             text = "Skicka"
-            setOnClickListener {
-                val message = input.text.toString().trim()
-                if (message.isNotEmpty()) {
-                    addBubble(message, true)
-                    input.setText("")
-                    addBubble("Meddelandet togs emot. Detta är ett lokalt testläge utan AI-modell.", false)
-                    scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
-                    (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-                        .hideSoftInputFromWindow(input.windowToken, 0)
-                }
-            }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(52)))
+            isEnabled = false
+            setOnClickListener { sendMessage() }
+        }
+        composer.addView(sendButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(52)))
         root.addView(composer, matchWrap())
-        // Keep the message field and send button above Android's navigation bar.
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bottomInset = if (android.os.Build.VERSION.SDK_INT >= 30) {
                 insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
@@ -139,10 +180,148 @@ class MainActivity : Activity() {
         }
         setContentView(root)
         root.requestApplyInsets()
-        addBubble("Hej! Vad vill du prata om?", false)
+        addBubble("Hej! Jag är redo att prata när AI-modellen har laddats.", false)
+        if (modelFile.exists()) prepareModel()
     }
 
-    private fun addBubble(text: String, fromUser: Boolean) {
+    private fun prepareModel() {
+        if (modelBusy || engine != null) return
+        modelBusy = true
+        modelButton.isEnabled = false
+        modelProgress.visibility = View.VISIBLE
+        modelStatus.text = "Kontrollerar AI-modellen..."
+        executor.execute {
+            try {
+                if (!hasValidModel()) {
+                    modelFile.delete()
+                    val part = File(filesDir, modelFile.name + ".part")
+                    part.delete()
+                    runOnUiThread { modelStatus.text = "Laddar ner Qwen3 1.7B. Låt appen vara öppen..." }
+                    downloadModel(part)
+                    if (!hasValidModel(part)) throw IllegalStateException("Kontrollsumman stämmer inte. Försök ladda ner igen.")
+                    if (!part.renameTo(modelFile)) throw IllegalStateException("Kunde inte spara modellfilen.")
+                }
+                runOnUiThread { modelStatus.text = "Modellen är nedladdad. Startar AI-motorn..." }
+                val loaded = LlamaEngine()
+                loaded.load(path = modelFile.absolutePath, nGpuLayers = 0, nCtx = 4096)
+                engine = loaded
+                runOnUiThread {
+                    modelBusy = false
+                    modelProgress.visibility = View.GONE
+                    modelStatus.text = "Qwen3 1.7B är redo. AI:n körs lokalt på telefonen."
+                    modelButton.visibility = View.GONE
+                    input.isEnabled = true
+                    sendButton.isEnabled = true
+                    addBubble("Nu är jag här. Vad vill du prata om?", false)
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    modelBusy = false
+                    modelButton.isEnabled = true
+                    modelProgress.visibility = View.GONE
+                    modelStatus.text = "Kunde inte starta AI:n: \${e.message ?: "okänt fel"}"
+                }
+            }
+        }
+    }
+
+    private fun downloadModel(destination: File) {
+        val connection = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30000
+            readTimeout = 60000
+            instanceFollowRedirects = true
+        }
+        try {
+            connection.connect()
+            if (connection.responseCode !in 200..299) throw IllegalStateException("Nedladdningen misslyckades: HTTP \${connection.responseCode}")
+            val total = connection.contentLengthLong
+            var received = 0L
+            connection.inputStream.use { inputStream ->
+                FileOutputStream(destination).use { output ->
+                    val buffer = ByteArray(1024 * 1024)
+                    while (true) {
+                        val count = inputStream.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        received += count
+                        if (total > 0) {
+                            val percent = (received * 100 / total).toInt().coerceIn(0, 100)
+                            runOnUiThread {
+                                modelProgress.progress = percent
+                                modelStatus.text = "Laddar ner AI-modellen: $percent %"
+                            }
+                        }
+                    }
+                    output.fd.sync()
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun hasValidModel(): Boolean = hasValidModel(modelFile)
+
+    private fun hasValidModel(file: File): Boolean {
+        if (!file.exists() || file.length() < 1_000_000_000L) return false
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { stream ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) } == modelSha256
+    }
+
+    private fun sendMessage() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty() || generating || engine == null) return
+        input.setText("")
+        history.add(ChatMessage("user", text))
+        addBubble(text, true)
+        val answer = addBubble("", false)
+        generating = true
+        sendButton.isEnabled = false
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(input.windowToken, 0)
+        val conversation = history.toList()
+        executor.execute {
+            try {
+                val activeEngine = engine ?: throw IllegalStateException("AI-motorn är inte laddad.")
+                val response = StringBuilder()
+                runBlocking {
+                    activeEngine.chat(
+                        conversation,
+                        SamplingParams(nPredict = 180, temperature = 0.75f, repeatPenalty = 1.12f, repeatLastN = 96),
+                        enableThinking = false
+                    ).collect { token ->
+                        response.append(token)
+                        runOnUiThread {
+                            answer.text = response.toString()
+                            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                        }
+                    }
+                }
+                if (response.isNotEmpty()) history.add(ChatMessage("assistant", response.toString()))
+                runOnUiThread {
+                    if (response.isEmpty()) answer.text = "Jag kunde inte skapa ett svar. Försök igen."
+                    generating = false
+                    sendButton.isEnabled = true
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    answer.text = "AI-fel: \${e.message ?: "okänt fel"}"
+                    generating = false
+                    sendButton.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun addBubble(text: String, fromUser: Boolean): TextView {
         val bubble = TextView(this).apply {
             this.text = text
             textSize = 16f
@@ -160,6 +339,7 @@ class MainActivity : Activity() {
             ))
         }
         messages.addView(row, matchWrap())
+        return bubble
     }
 
     private fun space(parent: LinearLayout, height: Int) {
@@ -171,6 +351,12 @@ class MainActivity : Activity() {
         LinearLayout.LayoutParams.WRAP_CONTENT
     )
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    override fun onDestroy() {
+        super.onDestroy()
+        executor.shutdownNow()
+        engine?.free()
+        engine = null
+    }
 }
