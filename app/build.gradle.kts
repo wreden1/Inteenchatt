@@ -23,6 +23,10 @@ android {
     ndkVersion = "27.2.12479018"
 }
 
+kotlinOptions {
+    jvmTarget = "17"
+}
+
 dependencies {
     implementation(project(":llama-kt"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
