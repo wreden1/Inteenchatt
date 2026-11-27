@@ -11,6 +11,7 @@ import android.widget.*
 import com.tensai.llamakt.ChatMessage
 import com.tensai.llamakt.LlamaEngine
 import com.tensai.llamakt.SamplingParams
+import com.tensai.llamakt.chat
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.collect
 import java.io.File
