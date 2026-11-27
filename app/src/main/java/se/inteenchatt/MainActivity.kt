@@ -126,7 +126,19 @@ class MainActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(52)))
         root.addView(composer, matchWrap())
+        // Keep the message field and send button above Android's navigation bar.
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bottomInset = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+            } else {
+                @Suppress("DEPRECATION")
+                insets.systemWindowInsetBottom
+            }
+            composer.setPadding(dp(10), dp(8), dp(10), dp(8) + bottomInset)
+            insets
+        }
         setContentView(root)
+        root.requestApplyInsets()
         addBubble("Hej! Vad vill du prata om?", false)
     }
 
