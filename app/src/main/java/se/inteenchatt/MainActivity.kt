@@ -59,7 +59,7 @@ class MainActivity : Activity() {
             textSize = 16f
             setTextColor(ink)
         })
-        val ages = (18..60).map { it.toString() }.toTypedArray()
+        val ages = (0..99).map { it.toString() }.toTypedArray()
         root.addView(Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, ages)
             setSelection(7)
