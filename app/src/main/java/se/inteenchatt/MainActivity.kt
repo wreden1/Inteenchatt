@@ -302,15 +302,27 @@ class MainActivity : Activity() {
                         SamplingParams(nPredict = 140, temperature = 0.85f, repeatPenalty = 1.18f, repeatLastN = 128),
                         enableThinking = false
                     ).collect { token ->
-                        // Keep the model's internal think section out of the visible chat.
                         response.append(token)
+                        // Show the complete raw model output so the user can inspect
+                        // whether a problem starts in the think section or final answer.
+                        runOnUiThread {
+                            answer.text = response.toString()
+                            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                        }
                     }
                 }
+                // Keep the complete output visible for diagnosis, but store only
+                // the final answer in history so internal reasoning is not fed back.
                 val finalAnswer = extractFinalAnswer(response.toString())
                 val cleanedResponse = cleanRepetition(finalAnswer)
                 if (cleanedResponse.isNotEmpty()) history.add(ChatMessage("assistant", cleanedResponse))
                 runOnUiThread {
-                    answer.text = if (cleanedResponse.isEmpty()) "Jag kunde inte skapa ett svar. Försök igen." else cleanedResponse
+                    if (cleanedResponse.isEmpty()) {
+                        answer.text = response.toString().ifBlank { "Jag kunde inte skapa ett svar. Försök igen." }
+                    } else {
+                        // Leave the raw output, including <think>, visible for diagnosis.
+                        answer.text = response.toString()
+                    }
                     generating = false
                     sendButton.isEnabled = true
                 }
