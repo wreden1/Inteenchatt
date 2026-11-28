@@ -302,14 +302,12 @@ class MainActivity : Activity() {
                         SamplingParams(nPredict = 140, temperature = 0.85f, repeatPenalty = 1.18f, repeatLastN = 128),
                         enableThinking = false
                     ).collect { token ->
+                        // Keep the model's internal think section out of the visible chat.
                         response.append(token)
-                        runOnUiThread {
-                            answer.text = response.toString()
-                            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
-                        }
                     }
                 }
-                val cleanedResponse = cleanRepetition(response.toString())
+                val finalAnswer = extractFinalAnswer(response.toString())
+                val cleanedResponse = cleanRepetition(finalAnswer)
                 if (cleanedResponse.isNotEmpty()) history.add(ChatMessage("assistant", cleanedResponse))
                 runOnUiThread {
                     answer.text = if (cleanedResponse.isEmpty()) "Jag kunde inte skapa ett svar. Försök igen." else cleanedResponse
@@ -324,6 +322,30 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    // Qwen models may emit a <think>...</think> section before the user-facing answer.
+    // Never display or store that internal section as the character's reply.
+    private fun extractFinalAnswer(raw: String): String {
+        var text = raw
+        val openTag = "<think>"
+        val closeTag = "</think>"
+
+        while (true) {
+            val start = text.indexOf(openTag)
+            if (start < 0) break
+            val end = text.indexOf(closeTag, start + openTag.length)
+            if (end < 0) {
+                // An unfinished think block means no final answer has arrived yet.
+                text = text.substring(0, start)
+                break
+            }
+            text = text.removeRange(start, end + closeTag.length)
+        }
+
+        return text
+            .replace(Regex("<\\|(?:im_start|im_end|assistant|analysis|final)\\|>"), "")
+            .trim()
     }
 
     // Remove obvious model loops before storing the answer in conversation history.
