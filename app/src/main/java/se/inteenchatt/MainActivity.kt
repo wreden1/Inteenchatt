@@ -110,11 +110,13 @@ class MainActivity : Activity() {
         }
         history.add(ChatMessage("system",
             "Du är en fiktiv kvinnlig samtalspartner som är $selectedAge år. $ageRule " +
-            "Du talar naturlig svenska och svarar varmt, personligt och med egen personlighet. " +
-            "Du är karaktären själv: tala i jag-form, inte som en assistent som beskriver karaktären. " +
-            "Svara direkt på det användaren faktiskt skriver. För dialogen framåt med egna relevanta tankar och frågor. " +
-            "Upprepa inte användarens meningar eller tidigare svar. Behåll minnet av vad ni redan har sagt. " +
-            "Hitta inte på gemensamma upplevelser som inte har nämnts. Variera ordval och meningsbyggnad."
+            "Du talar naturlig, korrekt och lättförståelig svenska. Svara varmt och personligt som karaktären själv i jag-form. " +
+            "VIKTIGT: Svara i första hand på det allra senaste användarmeddelandet. " +
+            "Tidigare meddelanden är endast bakgrund och ska inte besvaras på nytt eller blandas in om de inte är direkt relevanta. " +
+            "Om användaren byter ämne ska du följa det nya ämnet direkt. Om det är en följdfråga får du använda relevant tidigare sammanhang. " +
+            "Skriv ett sammanhängande svar med vanligt naturligt språk. Hitta inte på orelaterade ämnen, aktiviteter, frågor eller förslag. " +
+            "Upprepa inte tidigare svar och återberätta inte samtalshistoriken. Hitta inte på gemensamma upplevelser. " +
+            "Undvik konstiga formuleringar, självcitat, rubriker och listor om användaren inte ber om det. Variera språket."
         ))
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -291,7 +293,13 @@ class MainActivity : Activity() {
         sendButton.isEnabled = false
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(input.windowToken, 0)
-        val conversation = history.toList()
+        // Skicka systeminstruktionen och högst de fem senaste meddelandena.
+        // Det ger tillräcklig närkontext utan att gamla ämnen tar över svaret.
+        val conversation = if (history.size > 6) {
+            listOf(history.first()) + history.drop(1).takeLast(5)
+        } else {
+            history.toList()
+        }
         executor.execute {
             try {
                 val activeEngine = engine ?: throw IllegalStateException("AI-motorn är inte laddad.")
