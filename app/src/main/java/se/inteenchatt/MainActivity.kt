@@ -293,13 +293,29 @@ class MainActivity : Activity() {
         sendButton.isEnabled = false
         (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .hideSoftInputFromWindow(input.windowToken, 0)
-        // Skicka systeminstruktionen och högst de fem senaste meddelandena.
-        // Det ger tillräcklig närkontext utan att gamla ämnen tar över svaret.
-        val conversation = if (history.size > 6) {
-            listOf(history.first()) + history.drop(1).takeLast(5)
-        } else {
-            history.toList()
+        // Behåll hela, kompletta användare/assistent-par. Klipp aldrig historiken
+        // mitt i en tur, eftersom modellen annars kan få ett svar utan frågan som hör till.
+        // Skicka de tre senaste kompletta turerna plus det nya, obesvarade meddelandet.
+        val pastMessages = history.drop(1)
+        val completeTurns = mutableListOf<ChatMessage>()
+        var pendingUser: ChatMessage? = null
+        for (message in pastMessages) {
+            when (message.role) {
+                "user" -> pendingUser = message
+                "assistant" -> {
+                    val userMessage = pendingUser
+                    if (userMessage != null) {
+                        completeTurns.add(userMessage)
+                        completeTurns.add(message)
+                        pendingUser = null
+                    }
+                }
+            }
         }
+        val latestUserMessage = pastMessages.lastOrNull()?.takeIf { it.role == "user" }
+        val conversation = listOf(history.first()) +
+            completeTurns.takeLast(6) +
+            if (latestUserMessage != null) listOf(latestUserMessage) else emptyList()
         executor.execute {
             try {
                 val activeEngine = engine ?: throw IllegalStateException("AI-motorn är inte laddad.")
@@ -321,11 +337,12 @@ class MainActivity : Activity() {
                 }
                 // Keep the complete output visible for diagnosis, but store only
                 // the final answer in history so internal reasoning is not fed back.
-                val finalAnswer = extractFinalAnswer(response.toString())
-                val cleanedResponse = cleanRepetition(finalAnswer)
-                if (cleanedResponse.isNotEmpty()) history.add(ChatMessage("assistant", cleanedResponse))
+                val finalAnswer = extractFinalAnswer(response.toString()).trim()
+                // Spara hela sluttexten. Att kapa upprepade fraser här kan förstöra
+                // meningsbyggnaden och ge modellen en felaktig samtalshistorik.
+                if (finalAnswer.isNotEmpty()) history.add(ChatMessage("assistant", finalAnswer))
                 runOnUiThread {
-                    if (cleanedResponse.isEmpty()) {
+                    if (finalAnswer.isEmpty()) {
                         answer.text = response.toString().ifBlank { "Jag kunde inte skapa ett svar. Försök igen." }
                     } else {
                         // Leave the raw output, including <think>, visible for diagnosis.
