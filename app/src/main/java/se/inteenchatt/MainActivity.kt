@@ -299,7 +299,7 @@ class MainActivity : Activity() {
                 runBlocking {
                     activeEngine.chat(
                         conversation,
-                        SamplingParams(nPredict = 140, temperature = 0.85f, repeatPenalty = 1.18f, repeatLastN = 128),
+                        SamplingParams(nPredict = 512, temperature = 0.85f, repeatPenalty = 1.18f, repeatLastN = 128),
                         enableThinking = true
                     ).collect { token ->
                         response.append(token)
