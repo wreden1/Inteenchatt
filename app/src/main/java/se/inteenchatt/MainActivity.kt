@@ -299,7 +299,7 @@ class MainActivity : Activity() {
                 runBlocking {
                     activeEngine.chat(
                         conversation,
-                        SamplingParams(nPredict = 180, temperature = 0.75f, repeatPenalty = 1.12f, repeatLastN = 96),
+                        SamplingParams(nPredict = 140, temperature = 0.85f, repeatPenalty = 1.18f, repeatLastN = 128),
                         enableThinking = false
                     ).collect { token ->
                         response.append(token)
@@ -309,9 +309,10 @@ class MainActivity : Activity() {
                         }
                     }
                 }
-                if (response.isNotEmpty()) history.add(ChatMessage("assistant", response.toString()))
+                val cleanedResponse = cleanRepetition(response.toString())
+                if (cleanedResponse.isNotEmpty()) history.add(ChatMessage("assistant", cleanedResponse))
                 runOnUiThread {
-                    if (response.isEmpty()) answer.text = "Jag kunde inte skapa ett svar. Försök igen."
+                    answer.text = if (cleanedResponse.isEmpty()) "Jag kunde inte skapa ett svar. Försök igen." else cleanedResponse
                     generating = false
                     sendButton.isEnabled = true
                 }
@@ -323,6 +324,35 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    // Remove obvious model loops before storing the answer in conversation history.
+    private fun cleanRepetition(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return text
+        val words = text.split(Regex("\\s+"))
+
+        // Stop a generated answer when the model starts repeating a long phrase.
+        for (size in 14 downTo 10) {
+            if (words.size < size * 2) continue
+            for (start in 0..(words.size - size * 2)) {
+                val phrase = words.subList(start, start + size)
+                    .joinToString(" ") { it.lowercase().trimEnd(',', '.', '!', '?', ':', ';') }
+                for (later in (start + size)..(words.size - size)) {
+                    val candidate = words.subList(later, later + size)
+                        .joinToString(" ") { it.lowercase().trimEnd(',', '.', '!', '?', ':', ';') }
+                    if (phrase == candidate) return words.take(later).joinToString(" ").trimEnd()
+                }
+            }
+        }
+
+        // Remove identical repeated sentences, keeping the first occurrence.
+        val seen = mutableSetOf<String>()
+        val sentences = Regex("(?<=[.!?])\\s+").split(text)
+        return sentences.filter { sentence ->
+            val key = sentence.trim().lowercase().replace(Regex("\\s+"), " ")
+            key.isNotEmpty() && seen.add(key)
+        }.joinToString(" ").trim()
     }
 
     private fun addBubble(text: String, fromUser: Boolean): TextView {
