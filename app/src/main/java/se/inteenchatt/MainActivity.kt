@@ -300,7 +300,7 @@ class MainActivity : Activity() {
                     activeEngine.chat(
                         conversation,
                         SamplingParams(nPredict = 140, temperature = 0.85f, repeatPenalty = 1.18f, repeatLastN = 128),
-                        enableThinking = false
+                        enableThinking = true
                     ).collect { token ->
                         response.append(token)
                         // Show the complete raw model output so the user can inspect
